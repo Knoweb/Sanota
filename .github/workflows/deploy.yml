@@ -49,6 +49,12 @@ jobs:
             docker rm -f sanota_frontend sanota_backend sanota_nginx sanota_mysql || true
             docker-compose rm -f
             
+            echo "Preparing Certbot webroot and renewal hook..."
+            mkdir -p /var/www/certbot
+            mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+            printf '#!/bin/bash\ndocker exec sanota_nginx nginx -s reload || true\n' > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+            chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+
             echo "Applying SSL configuration..."
             cp nginx/default-ssl.conf nginx/default.conf
             
@@ -61,3 +67,17 @@ jobs:
             
             # Restart containers without building
             docker-compose up -d --remove-orphans --force-recreate --no-build
+
+            echo "Checking and renewing SSL certificate if expired or expiring..."
+            if ! command -v certbot >/dev/null 2>&1; then
+              apt-get update && apt-get install -y certbot
+            fi
+            sleep 5
+            certbot certonly --webroot -w /var/www/certbot \
+              --cert-name sanotaglobal.com \
+              -d sanotaglobal.com -d www.sanotaglobal.com \
+              --non-interactive --agree-tos -m admin@sanotaglobal.com \
+              --keep-until-expiring
+            docker exec sanota_nginx nginx -s reload
+            systemctl enable certbot.timer >/dev/null 2>&1 || true
+            systemctl start certbot.timer >/dev/null 2>&1 || true
